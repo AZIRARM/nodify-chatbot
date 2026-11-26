@@ -1,4 +1,5 @@
 import ast
+import asyncio
 import json
 import logging
 import os
@@ -6,8 +7,6 @@ import os
 from dotenv import load_dotenv
 
 load_dotenv()
-
-print("🔍 DEBUG - NODIFY_API_URL vaut :", os.getenv("NODIFY_API_URL"))
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
@@ -27,8 +26,9 @@ logger = logging.getLogger(__name__)
 app = FastAPI(title="Nodify AI Chatbot")
 templates = Jinja2Templates(directory="app/templates")
 
-# Global variables to hold Nodify assets (loaded once at startup)
-nodify_assets = {}
+nodify_assets: dict = {}
+_assets_lock = asyncio.Lock()
+RELOAD_INTERVAL_SECONDS = int(os.getenv("NODIFY_RELOAD_INTERVAL", "60"))
 
 DEFAULT_UI_TEXTS = {
     "welcome_message": "Hello! How can I help you today?",
@@ -59,7 +59,6 @@ def _get_ui_texts(workflow: dict | None) -> dict:
 
 
 def _parse_context_items(raw_content: str | None) -> list[str]:
-    """Parses a raw content payload returning a list of strings (JSON or Python list literal)."""
     if not raw_content or not raw_content.strip():
         return []
 
@@ -88,7 +87,6 @@ def _parse_context_items(raw_content: str | None) -> list[str]:
 
 
 def _load_assets_from_workflow(client: NodifyClient, workflow: dict | None) -> dict:
-    """Loads CSS, JS, avatar URL, and LLM context items from workflow asset codes (with env fallback)."""
     assets_conf = (workflow or {}).get("assets", {})
     css_code = assets_conf.get("css_code") or os.getenv("NODIFY_CSS_CODE", "")
     js_code = assets_conf.get("js_code") or os.getenv("NODIFY_JS_CODE", "")
@@ -110,26 +108,47 @@ def _load_assets_from_workflow(client: NodifyClient, workflow: dict | None) -> d
     }
 
 
+async def refresh_nodify_assets() -> None:
+    """(Re)charge workflow + assets depuis Nodify. Sûr à appeler en boucle."""
+    async with _assets_lock:
+        logger.info("Refreshing assets from Nodify CMS...")
+        client = NodifyClient()
+
+        # fetch bloquant -> thread
+        workflow = await asyncio.to_thread(client.get_workflow)
+
+        if workflow:
+            resolved = await asyncio.to_thread(_load_assets_from_workflow, client, workflow)
+            # remplacement atomique
+            nodify_assets.clear()
+            nodify_assets["workflow"] = workflow
+            nodify_assets.update(resolved)
+            logger.info(
+                f"Workflow '{workflow.get('name')}' loaded, "
+                f"{len(nodify_assets.get('llm_context_items', []))} context items."
+            )
+        else:
+            logger.error("Failed to load workflow from Nodify! Keeping previous assets if any.")
+            # On ne vide PAS les assets existants : on garde la dernière version valide
+            nodify_assets.setdefault("css", "")
+            nodify_assets.setdefault("js", "")
+            nodify_assets.setdefault("avatar", "")
+            nodify_assets.setdefault("llm_context_items", [])
+
+
+async def _periodic_reload():
+    while True:
+        await asyncio.sleep(RELOAD_INTERVAL_SECONDS)
+        try:
+            await refresh_nodify_assets()
+        except Exception as exc:
+            logger.error(f"Periodic Nodify reload failed: {exc}")
+
+
 @app.on_event("startup")
-async def load_nodify_assets():
-    """Loads workflow, CSS, JS, Avatar, and LLM context from Nodify CMS on startup."""
-    logger.info("Loading assets from Nodify CMS...")
-    client = NodifyClient()
-
-    workflow = client.get_workflow()
-    nodify_assets["workflow"] = workflow
-
-    if workflow:
-        logger.info(f"Successfully loaded workflow: {workflow.get('name')}")
-        resolved = _load_assets_from_workflow(client, workflow)
-        nodify_assets.update(resolved)
-        logger.info(f"Loaded {len(nodify_assets.get('llm_context_items', []))} LLM context items.")
-    else:
-        logger.error("Failed to load workflow from Nodify!")
-        nodify_assets["css"] = ""
-        nodify_assets["js"] = ""
-        nodify_assets["avatar"] = ""
-        nodify_assets["llm_context_items"] = []
+async def on_startup():
+    await refresh_nodify_assets()
+    asyncio.create_task(_periodic_reload())
 
 
 class ChatRequest(BaseModel):
@@ -139,7 +158,6 @@ class ChatRequest(BaseModel):
 
 @app.get("/", response_class=HTMLResponse)
 async def chat_ui(request: Request):
-    """Serves the main chat interface."""
     workflow = nodify_assets.get("workflow") or {}
     ui_texts = _get_ui_texts(workflow)
     bot_name = ui_texts.get("bot_default_name") or workflow.get("name", DEFAULT_UI_TEXTS["bot_default_name"])
@@ -159,7 +177,6 @@ async def chat_ui(request: Request):
 
 @app.post("/chat")
 async def chat_endpoint(req: ChatRequest):
-    """Processes the user message through the Nodify workflow."""
     workflow = nodify_assets.get("workflow")
     ui_texts = _get_ui_texts(workflow)
 
@@ -186,7 +203,6 @@ async def chat_endpoint(req: ChatRequest):
 
 @app.post("/chat/stream")
 async def chat_stream_endpoint(req: ChatRequest):
-    """Streams step progression and final reply as Server-Sent Events (NDJSON)."""
     workflow = nodify_assets.get("workflow")
     ui_texts = _get_ui_texts(workflow)
 
