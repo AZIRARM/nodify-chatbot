@@ -126,15 +126,38 @@ class WorkflowEngine:
             if context_template:
                 prompt = self._replace_placeholders(context_template, state)
                 prompt = self._inject_auto_context(prompt, state)
-                logger.info(f"   LLM call for step '{step_name}' (prompt len={len(prompt)})")
-                if logger.isEnabledFor(logging.DEBUG):
-                    logger.debug(f"   Prompt: {prompt[:500]}...")
+
+                logger.info(
+                    f"   LLM call for step '{step_name}' "
+                    f"(provider={getattr(self.llm, '__class__', type(self.llm)).__name__}, "
+                    f"model={getattr(self.llm, 'model', '?')}, "
+                    f"prompt len={len(prompt)})"
+                )
+
+                # Log du prompt complet (niveau DEBUG pour ne pas polluer les logs INFO)
+                logger.debug(
+                    f"\n----- PROMPT [{step_name}] -----\n{prompt}\n----- END PROMPT [{step_name}] -----"
+                )
+
+                import time
+                t0 = time.perf_counter()
                 llm_output = self.llm.generate(prompt)
+                elapsed = time.perf_counter() - t0
+
+                logger.info(
+                    f"   LLM done for step '{step_name}' "
+                    f"(in {elapsed:.2f}s, output len={len(llm_output or '')})"
+                )
+
+                # Log de la réponse brute complète (niveau DEBUG)
+                logger.debug(
+                    f"\n----- LLM OUTPUT [{step_name}] -----\n{llm_output}\n----- END LLM OUTPUT [{step_name}] -----"
+                )
             else:
                 llm_output = ""
+                logger.info(f"   Step '{step_name}' has no context -> no LLM call")
 
             state = self._execute_script(step.get("script_after", ""), state, llm_output)
-
         logger.info("Workflow completed.")
         yield {"type": "done", "state": state}
 

@@ -1,6 +1,6 @@
 # Nodify AI Chatbot Integration
 
-A FastAPI-based web application that integrates with **Nodify Headless CMS** and Large Language Models (Ollama, OpenAI, Gemini) so that a single configuration generates a dedicated chatbot—runnable via Docker—with real-time step streaming, domain knowledge context injection, and client-side history persistence.
+A FastAPI-based web application that integrates with **Nodify Headless CMS** and Large Language Models (Ollama, OpenAI, Gemini) so that a single configuration generates a dedicated chatbot—runnable via Docker—with real-time step streaming, domain knowledge context injection, per-message timestamps and avatars, live UI refresh, and client-side history persistence.
 
 ## 🌟 Key Features
 
@@ -11,6 +11,9 @@ A FastAPI-based web application that integrates with **Nodify Headless CMS** and
 * **Localization & Translations (`translate`)**: Supports translating UI texts, prompts, and messages through Nodify translation capabilities so workflows and interfaces can adapt to target languages cleanly.
 * **Real-Time Step Streaming**: Streams each workflow step (`summarize_history`, `analyze`, `respond`, `update_history`) over `/chat/stream` so users see live progress updates rather than a static loading indicator.
 * **Domain Knowledge Context Injection**: Loads a string array from a Nodify content item (referenced via `llm_context_code`) and injects formatted context (`{{state.llm_context}}`) into LLM prompts separately from conversation history.
+* **Per-Message Timestamps & Avatars**: Each bubble displays its author name and a `DD/MM/YYYY HH:MM:SS` timestamp, plus an avatar for both the bot (`avatar_code`) and the user (`avatar_user_code`), resolved through Nodify content codes.
+* **Clear Conversation History**: A built-in "Effacer" button (label configurable via `clear_confirm_text`) wipes the `localStorage` history and re-renders the welcome message.
+* **Live UI Refresh (`GET /meta`)**: The front-end polls `/meta` every 15 s so that the bot name and avatar update without reloading the page when Nodify content changes.
 * **Client-Side History (`localStorage`)**: Persists conversation history in the browser's `localStorage` and sends it on each request so the backend remains stateless.
 
 ## 📦 Nodify CMS & Docker Resources
@@ -29,15 +32,17 @@ A FastAPI-based web application that integrates with **Nodify Headless CMS** and
 |  - $value(...) key-value bindings |
 |  - translate localization rules   |
 |  - Context string arrays          |
+|  - Bot & user avatar pictures     |
 +-----------------+-----------------+
                   |
                   | Fetches workflow, nested contents & assets
                   v
 +-----------------+-----------------+   HTTP / SSE     +-------------------+
 |   Dockerized FastAPI Service      | <--------------> |    Web Browser    |
-|  - WorkflowEngine (step runner)   |   (port 8000)    |  (localStorage)   |
-|  - LLM Factory (Ollama/OAI/Gem)   |                  +-------------------+
-+-----------------+-----------------+
+|  - WorkflowEngine (step runner)   |   (port 8000)    |  (localStorage,   |
+|  - LLM Factory (Ollama/OAI/Gem)   |                  |   /meta polling,  |
+|  - /chat, /chat/stream, /meta     |                  |   timestamps)     |
++-----------------+-----------------+                  +-------------------+
                   |
                   | Prompts / Completions
                   v
@@ -53,12 +58,12 @@ A FastAPI-based web application that integrates with **Nodify Headless CMS** and
 .
 ├── app/
 │   ├── __init__.py
-│   ├── main.py              # FastAPI routes, startup loading & SSE streaming endpoint
+│   ├── main.py              # FastAPI routes, startup loading, SSE streaming, /meta
 │   ├── workflow_engine.py   # Sequential step execution, state & context formatting
 │   ├── nodify_client.py     # Client for fetching Nodify contents and assets
 │   ├── llm_factory.py       # LLM provider factory (Ollama, OpenAI, Gemini)
 │   └── templates/
-│       └── index.html       # Chat UI template with localStorage & stream handling
+│       └── index.html       # Chat UI template with localStorage, timestamps & avatars
 ├── Dockerfile               # Python 3.11 slim image running Uvicorn on port 8000
 ├── docker-compose.yml       # Service definition, port mapping & .env configuration
 ├── .env                     # Minimal environment variables (Nodify API URL & workflow code)
@@ -72,6 +77,14 @@ The `.env` file only defines the Nodify base URL and the workflow content code:
 ```env
 NODIFY_API_URL=http://localhost:9080
 NODIFY_WORKFLOW_CODE=JSON-AGENTS_IA-1520973945
+```
+
+Optional variables:
+
+```env
+NODIFY_STATUS=                 # Filter contents by status (leave empty for all)
+NODIFY_RELOAD_INTERVAL=60      # Seconds between periodic Nodify refresh
+LOG_LEVEL=INFO                 # INFO or DEBUG (DEBUG logs full LLM prompts/outputs)
 ```
 
 ## 🧩 Nodify CMS Concepts
@@ -92,9 +105,18 @@ Fields such as `provider`, `model_name`, `ollama_url`, or API keys can use `$val
 
 UI strings, step status labels, and prompt instructions can leverage Nodify's `translate` mechanism to manage multilingual variants centrally without duplicating workflow logic per language.
 
+### 5. Avatar Pictures
+
+Two picture contents can be referenced from the workflow:
+
+* `assets.avatar_code` — the bot avatar (shown in the header and next to bot messages).
+* `assets.avatar_user_code` — the user avatar (shown next to user messages).
+
+Both are resolved server-side to `/<base_url>/contents/code/<CODE>/file` and passed to the template.
+
 ## 📄 Workflow JSON Configuration Example
 
-Below is an example workflow structure illustrating `$value(...)` bindings, recursive `$content(...)` step references, `$content(PYTHON-xxxx)` script embedding, `ui_texts` step labels, and `{{state.llm_context}}` usage:
+Below is an example workflow structure illustrating `$value(...)` bindings, recursive `$content(...)` step references, `$content(PYTHON-xxxx)` script embedding, `ui_texts` step labels, `{{state.llm_context}}` usage, both avatar codes, and the clear-history confirmation text:
 
 ```json
 {
@@ -103,6 +125,7 @@ Below is an example workflow structure illustrating `$value(...)` bindings, recu
     "css_code": "STYLE-CHATBOT-UI-001",
     "js_code": "SCRIPT-CHATBOT-UI-001",
     "avatar_code": "PICTURE-CHATBOT-AVATAR-001",
+    "avatar_user_code": "PICTURE-USER-AVATAR-001",
     "llm_context_code": "JSON-CONTEXT-DOMAIN-001"
   },
   "llm_config": {
@@ -121,6 +144,7 @@ Below is an example workflow structure illustrating `$value(...)` bindings, recu
     "bot_default_name": "Assistant",
     "no_response_text": "No response generated.",
     "workflow_not_loaded_text": "Workflow not loaded from Nodify.",
+    "clear_confirm_text": "Delete the entire conversation history?",
     "step_messages": {
       "summarize_history": "Summarizing conversation history into key points...",
       "analyze": "Analyzing your message...",
@@ -192,17 +216,92 @@ At runtime, these items are formatted into a bulleted block and exposed as `{{st
 - Booking tickets in advance often secures lower fares, and arriving at the station 15 to 20 minutes early is recommended.
 ```
 
-## 🚀 Running with Docker
+## 🚀 Running the Project
+
+### 1. Prerequisites
+
+* Python 3.11+ (3.13 works too)
+* A running Nodify Headless CMS instance (see <https://github.com/AZIRARM/nodify>)
+* An LLM provider (Ollama, OpenAI or Gemini)
+
+### 2. Local Setup (Virtual Environment)
+
+Create and activate a virtual environment, then install dependencies.
+
+**Windows — Git Bash / MINGW64:**
+
+```bash
+python -m venv venv
+source venv/Scripts/activate
+```
+
+**Windows — cmd:**
+
+```bash
+python -m venv venv
+venv\Scripts\activate.bat
+```
+
+**Windows — PowerShell:**
+
+```powershell
+python -m venv venv
+venv\Scripts\Activate.ps1
+```
+
+**macOS / Linux:**
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+```
+
+> ⚠️ On Windows the activation script lives in `venv/Scripts/`, not `venv/bin/`. Using `source venv/bin/activate` on Git Bash will fail with `No such file or directory`.
+
+### 3. Install Dependencies
+
+```bash
+python -m pip install "uvicorn[standard]" fastapi requests python-dotenv openai google-generativeai pydantic
+```
+
+> Use `python -m pip` (not bare `pip`) to make sure packages land in the active venv.
+
+### 4. Configure `.env`
+
+```env
+NODIFY_API_URL=http://localhost:9080
+NODIFY_WORKFLOW_CODE=JSON-AGENTS_IA-1520973945
+```
+
+### 5. Start the Server
+
+```bash
+python -m uvicorn app.main:app --reload --port 8001
+```
+
+Then open <http://127.0.0.1:8001> in your browser.
+
+> Running `uvicorn` directly may fail with `uvicorn: command not found` if the venv's `Scripts/` directory is not on `PATH`. `python -m uvicorn ...` avoids that problem entirely and is the recommended form.
+
+To enable verbose logging (full LLM prompts and outputs per step):
+
+```bash
+LOG_LEVEL=DEBUG python -m uvicorn app.main:app --reload --port 8001
+```
+
+(Windows cmd: `set LOG_LEVEL=DEBUG` then run. PowerShell: `$env:LOG_LEVEL="DEBUG"` then run.)
+
+### 6. Running with Docker
 
 Follow the Nodify installation documentation on <https://github.com/AZIRARM/nodify> (and check Docker images under <https://hub.docker.com/u/azirar>), configure `.env`, and start the chatbot container:
 
-### Using Docker Compose
+**Docker Compose:**
 
 ```bash
 docker compose up -d --build
 ```
 
-### Or Using Docker Directly
+**Docker directly:**
 
 ```bash
 docker build -t nodify-chatbot .
@@ -210,13 +309,6 @@ docker run -d -p 8000:8000 --env-file .env --add-host=host.docker.internal:host-
 ```
 
 Open `http://127.0.0.1:8000` in your browser.
-
-### Local Development (Without Docker)
-
-```bash
-pip install fastapi uvicorn requests python-dotenv openai google-generativeai pydantic
-uvicorn app.main:app --reload --port 8000
-```
 
 ## 🧪 Testing Workflow Steps & Context
 
@@ -240,6 +332,11 @@ Using the sample train context array above, try asking:
 
 ## 📝 Notes & Troubleshooting
 
-* **Restart After Nodify Edits**: Assets, workflow configuration, and context items are loaded on application startup; restart the container or Uvicorn process after updating Nodify content.
+* **Restart After Nodify Edits**: Assets, workflow configuration, and context items are loaded on application startup and refreshed every `NODIFY_RELOAD_INTERVAL` seconds (60 by default). Use `LOG_LEVEL=DEBUG` to verify the reloaded workflow in the logs (`Workflow loaded from Nodify`, `avatar_user resolved = ...`).
+* **`uvicorn: command not found`**: Use `python -m uvicorn app.main:app --reload --port 8001` instead of the bare `uvicorn` command. It bypasses `PATH` issues.
+* **`venv/bin/activate: No such file or directory` (Windows)**: The activation script is at `venv/Scripts/activate` under Git Bash, `venv\Scripts\activate.bat` under cmd, and `venv\Scripts\Activate.ps1` under PowerShell.
+* **Bot name / avatar not updating live**: The page polls `GET /meta` every 15 s. If nothing changes, check the browser Network tab for `/meta` (expect a `200`), and verify the server logs show the refreshed workflow with the new `bot display name` and `avatar_user resolved`.
+* **User avatar not shown**: Ensure `assets.avatar_user_code` is set in the **same** workflow content that `NODIFY_WORKFLOW_CODE` points to, and that the referenced picture content is published with a status matching `NODIFY_STATUS` (or leave `NODIFY_STATUS` empty). Test the URL directly: `https://<nodify-host>/contents/code/<CODE>/file`.
+* **Spurious "connection error" after a successful reply**: `/chat/stream` may yield a trailing `error` event when `StopIteration` is raised through `asyncio.to_thread`. The endpoint handles this, and the client ignores `error` events received after a `done` event. If you still see it, check that the client-side handler includes the `if (finalReply == null)` guard.
 * **Accessing Host Services from Docker**: When running Ollama on the host machine, use `http://host.docker.internal:11434` (or your configured host endpoint) and ensure `extra_hosts` / `--add-host=host.docker.internal:host-gateway` is configured as in `docker-compose.yml`.
-* **Client History Storage**: Conversation history is stored in `localStorage` under a page-scoped key (`nodify_chat_history_<title>`) and can be cleared from browser storage or via a reset action.
+* **Client History Storage**: Conversation history is stored in `localStorage` under the stable key `nodify_chat_history_v1` and can be cleared via the "Effacer" button or from the browser's developer tools.

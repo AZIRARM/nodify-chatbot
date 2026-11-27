@@ -17,10 +17,12 @@ from .nodify_client import NodifyClient
 from .llm_factory import get_llm_provider
 from .workflow_engine import WorkflowEngine
 
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 logging.basicConfig(
-    level=logging.INFO,
+    level=getattr(logging, LOG_LEVEL, logging.INFO),
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
+
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Nodify AI Chatbot")
@@ -39,6 +41,7 @@ DEFAULT_UI_TEXTS = {
     "bot_default_name": "AI Assistant",
     "no_response_text": "No response generated.",
     "workflow_not_loaded_text": "Workflow not loaded from Nodify.",
+    "avatar_user": "",
     "step_messages": {
         "summarize_history": "Summarizing conversation history...",
         "analyze": "Analyzing your message...",
@@ -91,6 +94,7 @@ def _load_assets_from_workflow(client: NodifyClient, workflow: dict | None) -> d
     css_code = assets_conf.get("css_code") or os.getenv("NODIFY_CSS_CODE", "")
     js_code = assets_conf.get("js_code") or os.getenv("NODIFY_JS_CODE", "")
     avatar_code = assets_conf.get("avatar_code") or os.getenv("NODIFY_AVATAR_CODE", "")
+    avatar_user_code = assets_conf.get("avatar_user_code") or os.getenv("NODIFY_AVATAR_USER_CODE", "")  # ← nouveau
     llm_context_code = (
         assets_conf.get("llm_context_code")
         or (workflow or {}).get("llm_context_code")
@@ -104,6 +108,7 @@ def _load_assets_from_workflow(client: NodifyClient, workflow: dict | None) -> d
         "css": client.get_asset(css_code, is_file=False),
         "js": client.get_asset(js_code, is_file=False),
         "avatar": client.get_asset(avatar_code, is_file=True),
+        "avatar_user": client.get_asset(avatar_user_code, is_file=True),  # ← nouveau
         "llm_context_items": context_items,
     }
 
@@ -123,13 +128,10 @@ async def refresh_nodify_assets() -> None:
             nodify_assets.clear()
             nodify_assets["workflow"] = workflow
             nodify_assets.update(resolved)
-            logger.info(
-                f"Workflow '{workflow.get('name')}' loaded, "
-                f"{len(nodify_assets.get('llm_context_items', []))} context items."
-            )
+            _log_workflow_summary(workflow, nodify_assets.get("llm_context_items", []))
+            logger.info(f"avatar_user resolved = {nodify_assets.get('avatar_user')!r}")
         else:
             logger.error("Failed to load workflow from Nodify! Keeping previous assets if any.")
-            # On ne vide PAS les assets existants : on garde la dernière version valide
             nodify_assets.setdefault("css", "")
             nodify_assets.setdefault("js", "")
             nodify_assets.setdefault("avatar", "")
@@ -170,6 +172,7 @@ async def chat_ui(request: Request):
             "custom_css": nodify_assets.get("css", ""),
             "custom_js": nodify_assets.get("js", ""),
             "bot_avatar": nodify_assets.get("avatar", ""),
+            "user_avatar": nodify_assets.get("avatar_user", ""),   # ← nouveau
             "ui_texts": ui_texts,
         },
     )
@@ -193,7 +196,8 @@ async def chat_endpoint(req: ChatRequest):
         step_messages=ui_texts["step_messages"],
         context_items=context_items,
     )
-    final_state = engine.run(req.message, history=req.history)
+    # L'exécution du workflow est bloquante -> on la sort de l'event loop
+    final_state = await asyncio.to_thread(engine.run, req.message, req.history)
 
     return {
         "reply": final_state.get("reply") or ui_texts["no_response_text"],
@@ -206,23 +210,34 @@ async def chat_stream_endpoint(req: ChatRequest):
     workflow = nodify_assets.get("workflow")
     ui_texts = _get_ui_texts(workflow)
 
-    def event_generator():
+    async def event_generator():
         if not workflow:
             yield json.dumps({"type": "error", "error": ui_texts["workflow_not_loaded_text"]}) + "\n"
             return
 
-        llm_config = workflow.get("llm_config", {})
-        llm = get_llm_provider(llm_config)
-        context_items = nodify_assets.get("llm_context_items", [])
-        engine = WorkflowEngine(
-            workflow,
-            llm,
-            step_messages=ui_texts["step_messages"],
-            context_items=context_items,
-        )
-
         try:
-            for event in engine.iter_steps(req.message, history=req.history):
+            llm_config = workflow.get("llm_config", {})
+            llm = get_llm_provider(llm_config)
+            context_items = nodify_assets.get("llm_context_items", [])
+            engine = WorkflowEngine(
+                workflow,
+                llm,
+                step_messages=ui_texts["step_messages"],
+                context_items=context_items,
+            )
+
+            iterator = engine.iter_steps(req.message, history=req.history)
+            while True:
+                try:
+                    event = await asyncio.to_thread(next, iterator)
+                except StopIteration:
+                    break
+                except RuntimeError as exc:
+                    if "StopIteration" in str(exc):
+                        break
+                    raise
+
+
                 if event["type"] == "step":
                     yield json.dumps({
                         "type": "step",
@@ -236,8 +251,69 @@ async def chat_stream_endpoint(req: ChatRequest):
                         "reply": state.get("reply") or ui_texts["no_response_text"],
                         "history": state.get("history", req.history),
                     }) + "\n"
+                    return
         except Exception as exc:
             logger.error(f"Stream workflow error: {exc}")
             yield json.dumps({"type": "error", "error": ui_texts["error_text"]}) + "\n"
 
-    return StreamingResponse(event_generator(), media_type="application/x-ndjson")
+    return StreamingResponse(
+        event_generator(),
+        media_type="application/x-ndjson",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+@app.get("/meta")
+async def meta_endpoint():
+    """Métadonnées pour rafraîchir l'UI sans recharger la page."""
+    workflow = nodify_assets.get("workflow") or {}
+    ui_texts = _get_ui_texts(workflow)
+    bot_name = ui_texts.get("bot_default_name") or workflow.get(
+        "name", DEFAULT_UI_TEXTS["bot_default_name"]
+    )
+    return {
+        "bot_name": bot_name,
+        "welcome_message": ui_texts.get("welcome_message", ""),
+        "avatar_url": nodify_assets.get("avatar", ""),
+        "ui_texts": ui_texts,
+    }
+
+def _log_workflow_summary(workflow: dict, context_items: list[str]) -> None:
+    """Log les infos importantes du workflow pour le debug au refresh."""
+    llm_conf = workflow.get("llm_config", {}) or {}
+    ui_texts = _get_ui_texts(workflow)
+    steps = workflow.get("steps", []) or []
+
+    logger.info("=" * 60)
+    logger.info("Workflow loaded from Nodify")
+    logger.info(f"  name              : {workflow.get('name', '(unnamed)')}")
+    logger.info(f"  bot display name  : {ui_texts.get('bot_default_name', '(none)')}")
+    logger.info(f"  llm provider      : {llm_conf.get('provider', '(default: ollama)')}")
+    logger.info(f"  llm model         : {llm_conf.get('model_name', '(default)')}")
+    logger.info(f"  ollama url        : {llm_conf.get('ollama_url', '(default)')}")
+
+    # Clés API : on log seulement leur présence, jamais leur valeur
+    for key in ("openai_api_key", "gemini_api_key"):
+        if llm_conf.get(key):
+            logger.info(f"  {key:<18}: (set)")
+        else:
+            logger.info(f"  {key:<18}: (not set)")
+
+    step_names = [s.get("name", "unnamed") for s in steps]
+    logger.info(f"  steps ({len(steps):>2})       : {', '.join(step_names) or '(none)'}")
+    logger.info(f"  context items     : {len(context_items)}")
+    for i, item in enumerate(context_items, 1):
+        preview = item.replace("\n", " ")[:80]
+        suffix = "..." if len(item) > 80 else ""
+        logger.info(f"    [{i}] {preview}{suffix}")
+
+    assets = workflow.get("assets", {}) or {}
+    logger.info(f"  css_code          : {assets.get('css_code') or '(none)'}")
+    logger.info(f"  js_code           : {assets.get('js_code') or '(none)'}")
+    logger.info(f"  avatar_code       : {assets.get('avatar_code') or '(none)'}")
+    logger.info(f"  avatar_user_code  : {assets.get('avatar_user_code') or '(none)'}")
+    logger.info(f"  llm_context_code  : {assets.get('llm_context_code') or '(none)'}")
+    logger.info("=" * 60)

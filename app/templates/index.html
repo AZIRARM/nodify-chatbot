@@ -1,23 +1,53 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="fr">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ bot_name }}</title>
     <style>
-        /* Default fallback styles */
-        body { font-family: Arial, sans-serif; background: #f4f4f9; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
-        .chat-container { width: 400px; background: white; border-radius: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); overflow: hidden; display: flex; flex-direction: column; height: 600px; }
-        .chat-header { background: #007bff; color: white; padding: 15px; text-align: center; font-weight: bold; display: flex; align-items: center; justify-content: center; gap: 10px; }
-        .chat-header img { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; }
-        .chat-messages { flex: 1; padding: 15px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
-        .message { padding: 10px 15px; border-radius: 15px; max-width: 80%; white-space: pre-wrap; }
-        .bot { background: #e9ecef; align-self: flex-start; }
-        .user { background: #007bff; color: white; align-self: flex-end; }
-        .step-status { font-size: 0.85em; font-style: italic; opacity: 0.85; }
-        .chat-input { display: flex; padding: 10px; border-top: 1px solid #ddd; }
-        .chat-input input { flex: 1; padding: 10px; border: 1px solid #ddd; border-radius: 20px; outline: none; }
-        .chat-input button { margin-left: 10px; padding: 10px 20px; background: #007bff; color: white; border: none; border-radius: 20px; cursor: pointer; }
+        /* Fallback minimal : le CSS principal vient de Nodify via {{ custom_css | safe }} */
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: Arial, sans-serif; background: #f4f4f9; min-height: 100vh; }
+        .chat-container {
+            width: 100%; max-width: 450px; height: 700px;
+            background: #fff; border-radius: 12px;
+            display: flex; flex-direction: column; overflow: hidden;
+            margin: 20px auto;
+        }
+        .chat-header {
+            background: #007bff; color: #fff; padding: 15px 20px;
+            display: flex; align-items: center; justify-content: space-between;
+            gap: 12px; font-weight: 600;
+        }
+        .chat-header .header-left {
+            display: flex; align-items: center; gap: 12px;
+        }
+        .chat-header img {
+            width: 40px; height: 40px; border-radius: 50%; object-fit: cover;
+        }
+        #clear-history-btn {
+            background: rgba(255,255,255,0.2); color: #fff;
+            border: 1px solid rgba(255,255,255,0.4);
+            padding: 6px 12px; border-radius: 20px; cursor: pointer;
+            font-size: 0.8em;
+        }
+        .chat-messages {
+            flex: 1; padding: 15px; overflow-y: auto;
+            display: flex; flex-direction: column; gap: 12px;
+            background: #f8f9fa;
+        }
+        .chat-input {
+            display: flex; padding: 12px; border-top: 1px solid #ddd;
+            gap: 10px; background: #fff;
+        }
+        .chat-input input {
+            flex: 1; padding: 10px 16px; border: 1px solid #ddd;
+            border-radius: 20px; outline: none;
+        }
+        .chat-input button {
+            padding: 10px 20px; background: #007bff; color: #fff;
+            border: none; border-radius: 20px; cursor: pointer;
+        }
 
         /* Injected Nodify CSS */
         {{ custom_css | safe }}
@@ -27,153 +57,108 @@
 
 <div class="chat-container">
     <div class="chat-header">
-        {% if bot_avatar %}
-        <img src="{{ bot_avatar }}" alt="Bot Avatar">
-        {% endif %}
-        {{ bot_name }}
+        <div class="header-left">
+            {% if bot_avatar %}
+            <img id="bot-avatar" src="{{ bot_avatar }}" alt="Bot Avatar">
+            {% endif %}
+            <span id="bot-name">{{ bot_name }}</span>
+        </div>
+        <button id="clear-history-btn" type="button">Effacer</button>
     </div>
+
     <div class="chat-messages" id="chat-messages">
-        <div class="message bot">{{ ui_texts.welcome_message }}</div>
+        <div class="message-row bot">
+            <div class="message-avatar">
+                {% if bot_avatar %}
+                <img src="{{ bot_avatar }}" alt="bot">
+                {% else %}B{% endif %}
+            </div>
+            <div class="message-content">
+                <div class="message-meta">
+                    <span class="message-author">{{ bot_name }}</span>
+                    <span class="message-timestamp"></span>
+                </div>
+                <div class="message bot">{{ ui_texts.welcome_message }}</div>
+            </div>
+        </div>
     </div>
+
     <div class="chat-input">
-        <input type="text" id="user-input" placeholder="{{ ui_texts.input_placeholder }}" onkeypress="handleKeyPress(event)">
-        <button onclick="sendMessage()">{{ ui_texts.send_button }}</button>
+        <input type="text" id="user-input" placeholder="{{ ui_texts.input_placeholder }}">
+        <button id="send-btn" type="button">{{ ui_texts.send_button }}</button>
     </div>
 </div>
 
+<!--
+  Config exposée au JS Nodify (avatars, textes, etc.)
+-->
+<script id="bot-config" type="application/json">
+{
+  "bot_avatar": {{ (bot_avatar or '') | tojson }},
+  "avatar_user": {{ (user_avatar or '') | tojson }},
+  "bot_default_name": {{ (ui_texts.bot_default_name or bot_name or 'Bot') | tojson }},
+  "welcome_message": {{ (ui_texts.welcome_message or '') | tojson }},
+  "loading_text": {{ (ui_texts.loading_text or 'Thinking...') | tojson }},
+  "error_text": {{ (ui_texts.error_text or 'Error') | tojson }},
+  "no_response_text": {{ (ui_texts.no_response_text or 'No response') | tojson }},
+  "clear_confirm_text": {{ (ui_texts.clear_confirm_text or 'Delete the entire conversation history?') | tojson }}
+}
+</script>
+
+<!--
+  UI_TEXTS reste disponible pour compatibilité (utilisé par l'ancien JS éventuel)
+-->
 <script>
     const UI_TEXTS = {{ ui_texts | tojson }};
-    const STORAGE_KEY = "nodify_chat_history_" + {{ bot_name | tojson }};
-
-    function loadLocalHistory() {
-        try {
-            const raw = localStorage.getItem(STORAGE_KEY);
-            const parsed = raw ? JSON.parse(raw) : [];
-            return Array.isArray(parsed) ? parsed : [];
-        } catch (e) {
-            return [];
-        }
-    }
-
-    function saveLocalHistory(history) {
-        try {
-            const trimmed = Array.isArray(history) ? history.slice(-20) : [];
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
-        } catch (e) {
-            // Ignore storage quota errors
-        }
-    }
-
-    function appendMessageBubble(role, text, isStep = false, id = null) {
-        const messagesDiv = document.getElementById('chat-messages');
-        const div = document.createElement('div');
-        div.className = `message ${role === 'user' ? 'user' : 'bot'}${isStep ? ' step-status' : ''}`;
-        if (id) div.id = id;
-        div.innerText = text;
-        messagesDiv.appendChild(div);
-        messagesDiv.scrollTop = messagesDiv.scrollHeight;
-        return div;
-    }
-
-    function renderStoredHistory() {
-        const history = loadLocalHistory();
-        history.forEach(item => {
-            if (item && (item.role === 'user' || item.role === 'assistant') && item.content) {
-                appendMessageBubble(item.role, item.content, false);
-            }
-        });
-    }
-
-    // Injected Nodify JS
-    {{ custom_js | safe }}
-
-    if (typeof handleKeyPress !== 'function') {
-        function handleKeyPress(event) {
-            if (event.key === 'Enter') sendMessage();
-        }
-    }
-
-    if (typeof sendMessage !== 'function') {
-        async function sendMessage() {
-            const input = document.getElementById('user-input');
-            const messagesDiv = document.getElementById('chat-messages');
-            const text = input.value.trim();
-            if (!text) return;
-
-            const currentHistory = loadLocalHistory();
-
-            appendMessageBubble('user', text, false);
-            input.value = '';
-
-            const statusId = 'step-status-' + Date.now();
-            appendMessageBubble('assistant', UI_TEXTS.loading_text, true, statusId);
-
-            try {
-                const response = await fetch('/chat/stream', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ message: text, history: currentHistory })
-                });
-
-                if (!response.ok || !response.body) {
-                    throw new Error('HTTP error');
-                }
-
-                const reader = response.body.getReader();
-                const decoder = new TextDecoder();
-                let buffer = '';
-                let finalReply = null;
-                let updatedHistory = null;
-
-                while (true) {
-                    const { value, done } = await reader.read();
-                    if (done) break;
-                    buffer += decoder.decode(value, { stream: true });
-                    const lines = buffer.split('\n');
-                    buffer = lines.pop() || '';
-
-                    for (const line of lines) {
-                        if (!line.trim()) continue;
-                        const payload = JSON.parse(line);
-                        const statusEl = document.getElementById(statusId);
-
-                        if (payload.type === 'step' && statusEl) {
-                            statusEl.innerText = payload.message || payload.step;
-                            messagesDiv.scrollTop = messagesDiv.scrollHeight;
-                        } else if (payload.type === 'done') {
-                            finalReply = payload.reply || UI_TEXTS.no_response_text;
-                            updatedHistory = payload.history;
-                        } else if (payload.type === 'error') {
-                            finalReply = payload.error || UI_TEXTS.error_text;
-                        }
-                    }
-                }
-
-                const statusEl = document.getElementById(statusId);
-                if (statusEl) {
-                    statusEl.classList.remove('step-status');
-                    statusEl.innerText = finalReply || UI_TEXTS.no_response_text;
-                }
-
-                if (Array.isArray(updatedHistory)) {
-                    saveLocalHistory(updatedHistory);
-                } else {
-                    currentHistory.push({ role: 'user', content: text });
-                    currentHistory.push({ role: 'assistant', content: finalReply || UI_TEXTS.no_response_text });
-                    saveLocalHistory(currentHistory);
-                }
-            } catch (error) {
-                const statusEl = document.getElementById(statusId);
-                if (statusEl) {
-                    statusEl.classList.remove('step-status');
-                    statusEl.innerText = UI_TEXTS.error_text;
-                }
-            }
-            messagesDiv.scrollTop = messagesDiv.scrollHeight;
-        }
-    }
-
-    renderStoredHistory();
 </script>
+
+<!--
+  JS injecté par Nodify (contient sendMessage, appendMessage, formatTimestamp, etc.)
+-->
+<script>
+    {{ custom_js | safe }}
+</script>
+
+<!--
+  Polling /meta : rafraîchit le nom et l'avatar du bot sans recharger la page.
+  Isolé dans son propre script pour survivre aux erreurs éventuelles du JS Nodify.
+-->
+<script>
+    (function () {
+        let last = {
+            name: {{ bot_name | tojson }},
+            avatar: {{ (bot_avatar or '') | tojson }}
+        };
+
+        async function tick() {
+            try {
+                const r = await fetch('/meta', { cache: 'no-store' });
+                if (!r.ok) return;
+                const meta = await r.json();
+
+                if (meta.bot_name && meta.bot_name !== last.name) {
+                    document.title = meta.bot_name;
+                    const el = document.getElementById('bot-name');
+                    if (el) el.innerText = meta.bot_name;
+                    last.name = meta.bot_name;
+                    console.log("Bot name updated:", meta.bot_name);
+                }
+
+                if (meta.avatar_url && meta.avatar_url !== last.avatar) {
+                    const img = document.getElementById('bot-avatar');
+                    if (img) img.src = meta.avatar_url;
+                    last.avatar = meta.avatar_url;
+                    console.log("Bot avatar updated:", meta.avatar_url);
+                }
+            } catch (e) {
+                // silencieux
+            }
+        }
+
+        tick();
+        setInterval(tick, 15000);
+    })();
+</script>
+
 </body>
 </html>
