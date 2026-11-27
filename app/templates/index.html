@@ -101,7 +101,8 @@
   "loading_text": {{ (ui_texts.loading_text or 'Thinking...') | tojson }},
   "error_text": {{ (ui_texts.error_text or 'Error') | tojson }},
   "no_response_text": {{ (ui_texts.no_response_text or 'No response') | tojson }},
-  "clear_confirm_text": {{ (ui_texts.clear_confirm_text or 'Delete the entire conversation history?') | tojson }}
+  "clear_confirm_text": {{ (ui_texts.clear_confirm_text or 'Delete the entire conversation history?') | tojson }},
+  "enable_clear_history": {{ (llm_config.enable_clear_history if llm_config is defined and llm_config.enable_clear_history is defined else (ui_texts.enable_clear_history if ui_texts is defined and ui_texts.enable_clear_history is defined else false)) | tojson }}
 }
 </script>
 
