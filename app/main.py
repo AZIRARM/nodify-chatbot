@@ -213,9 +213,9 @@ async def chat_ui(request: Request):
     )
 
     response = templates.TemplateResponse(
-        "index.html",
-        {
-            "request": request,
+        request=request,
+        name="index.html",
+        context={
             "bot_name": bot_name,
             "custom_css": nodify_assets.get("css", ""),
             "custom_js": nodify_assets.get("js", ""),
