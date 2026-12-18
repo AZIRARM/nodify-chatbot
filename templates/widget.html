@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>My Website with Chatbot</title>
+    <style>
+        /* --- Widget Button Styles --- */
+        .chat-widget-btn {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            width: 60px;
+            height: 60px;
+            background-color: #6366f1;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+            z-index: 9999;
+            transition: transform 0.3s ease, background-color 0.3s;
+            overflow: hidden;
+        }
+
+        .chat-widget-btn:hover {
+            transform: scale(1.1);
+            background-color: #4f46e5;
+        }
+
+        .chat-widget-btn img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: none;
+        }
+
+        .chat-widget-icon {
+            color: white;
+            font-size: 24px;
+            pointer-events: none;
+        }
+
+        /* --- Custom Tooltip Styles --- */
+        .custom-tooltip {
+            position: fixed;
+            bottom: 90px;
+            right: 20px;
+            background: rgba(30, 41, 59, 0.95);
+            color: white;
+            padding: 10px 15px;
+            border-radius: 8px;
+            font-size: 0.9rem;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            opacity: 0;
+            visibility: hidden;
+            transition: opacity 0.3s, visibility 0.3s, transform 0.3s;
+            transform: translateY(10px);
+            pointer-events: none;
+            z-index: 9998;
+            max-width: 200px;
+            text-align: center;
+        }
+
+        .chat-widget-btn:hover + .custom-tooltip {
+            opacity: 1;
+            visibility: visible;
+            transform: translateY(0);
+        }
+
+        /* --- Modal Window Styles --- */
+        .chat-modal {
+            position: fixed;
+            bottom: 90px;
+            right: 20px;
+            width: 400px;
+            height: 600px;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            z-index: 9997;
+            display: none;
+            overflow: hidden;
+            border: 1px solid #e0e0e0;
+        }
+
+        .chat-modal.active {
+            display: block;
+            animation: slideUp 0.3s ease-out;
+        }
+
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        iframe {
+            width: 100%;
+            height: 100%;
+            border: none;
+        }
+
+        @media (max-width: 480px) {
+            .chat-modal {
+                width: 90%;
+                height: 70%;
+                bottom: 90px;
+                right: 5%;
+            }
+            .custom-tooltip {
+                right: 5%;
+                bottom: 90px;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <div style="padding: 20px; font-family: sans-serif;">
+        <h1>Welcome to My Website</h1>
+        <p>This is a sample page. Click the button in the bottom right corner to chat with our AI assistant.</p>
+    </div>
+
+    <!-- CHATBOT WIDGET -->
+    <div class="chat-widget-btn" id="chatWidgetBtn" onclick="toggleChat()">
+        <span class="chat-widget-icon">💬</span>
+        <img id="botAvatarImg" src="" alt="Bot Avatar">
+    </div>
+    
+    <!-- Custom Tooltip Element -->
+    <div class="custom-tooltip" id="botTooltip">
+        Chat with Assistant
+    </div>
+    
+    <div class="chat-modal" id="chatModal">
+        <iframe src="http://localhost:5000"></iframe>
+    </div>
+
+    <script>
+        const BOT_API_URL = "http://localhost:5000";
+
+        function toggleChat() {
+            const modal = document.getElementById('chatModal');
+            modal.classList.toggle('active');
+        }
+
+        async function loadWidgetConfig() {
+            try {
+                const response = await fetch(`${BOT_API_URL}/widget-config`);
+                if (response.ok) {
+                    const data = await response.json();
+                    
+                    if (data.avatar_url) {
+                        const img = document.getElementById('botAvatarImg');
+                        const icon = document.querySelector('.chat-widget-icon');
+                        const tooltip = document.getElementById('botTooltip');
+                        
+                        img.src = data.avatar_url;
+                        img.style.display = 'block';
+                        if (icon) icon.style.display = 'none';
+
+                        // Update Tooltip Text
+                        if (tooltip && data.bot_name) {
+                            tooltip.textContent = `Chat with ${data.bot_name}`;
+                        }
+                    }
+                }
+            } catch (error) {
+                console.error("Failed to load widget config:", error);
+            }
+        }
+
+        document.addEventListener("DOMContentLoaded", loadWidgetConfig);
+        setInterval(loadWidgetConfig, 5000);
+    </script>
+
+</body>
+</html>

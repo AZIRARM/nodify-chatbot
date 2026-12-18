@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ bot_name if bot_name else "Nodify Chatbot" }}</title>
+    <style>
+        /* --- Styles for the Waiting Screen (Dark Theme) --- */
+        body.waiting-mode {
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background-color: #0f172a; /* Dark Slate */
+            background-image: radial-gradient(circle at 50% 0%, #1e293b 0%, #0f172a 70%);
+            color: #f8fafc;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+
+        .waiting-container {
+            text-align: center;
+            padding: 3rem;
+            background: rgba(30, 41, 59, 0.7); /* Glassmorphism */
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 24px;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+            max-width: 480px;
+            width: 90%;
+            animation: fadeInUp 0.8s ease-out;
+        }
+
+        .waiting-title {
+            color: #f8fafc;
+            font-size: 1.5rem;
+            font-weight: 600;
+            margin-bottom: 1rem;
+            letter-spacing: -0.5px;
+        }
+
+        .waiting-text {
+            color: #94a3b8;
+            line-height: 1.6;
+            font-size: 0.95rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .waiting-text ul {
+            text-align: left;
+            padding-left: 1.2rem;
+            margin: 1rem 0;
+            color: #94a3b8;
+        }
+
+        .waiting-text li {
+            margin-bottom: 0.5rem;
+        }
+
+        .code-block {
+            background: #1e293b;
+            color: #a5b4fc;
+            padding: 0.75rem 1rem;
+            border-radius: 8px;
+            font-family: 'Consolas', 'Monaco', monospace;
+            font-size: 0.9rem;
+            display: inline-block;
+            margin: 0.5rem 0;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            word-break: break-all;
+        }
+
+        .status-indicator {
+            margin-top: 1.5rem;
+            font-size: 0.85rem;
+            color: #64748b;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+
+        .spinner {
+            width: 16px;
+            height: 16px;
+            border: 2px solid #64748b;
+            border-top-color: #a5b4fc;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes fadeInUp {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        /* --- Inject Custom CSS from Nodify below --- */
+        {{ custom_css | safe }}
+    </style>
+</head>
+<body class="{% if not nodify_assets or not nodify_assets.get('workflow') %}waiting-mode{% endif %}">
+
+    {% if nodify_assets and nodify_assets.get('workflow') %}
+        <!-- Chat Interface (Loaded) -->
+        <div class="chat-container">
+            <div class="chat-header">
+                {% if bot_avatar %}
+                    <img src="{{ bot_avatar }}" alt="{{ bot_name }}">
+                {% endif %}
+                <span>{{ bot_name }}</span>
+            </div>
+            <div id="chat-messages" class="chat-messages">
+                <div class="message bot">
+                    {{ ui_texts.welcome_message }}
+                </div>
+            </div>
+            <div class="chat-input">
+                <input type="text" id="user-input" placeholder="{{ ui_texts.input_placeholder }}" autocomplete="off">
+                <button id="send-btn">{{ ui_texts.send_button }}</button>
+            </div>
+        </div>
+
+        <script>
+            const UI_TEXTS = {{ ui_texts | tojson }};
+        </script>
+        <script id="bot-config" type="application/json">
+            {
+                "botName": "{{ bot_name }}",
+                "llmConfig": {{ llm_config | tojson }},
+                "enableClearHistory": {{ enable_clear_history | default(false) | tojson }}
+            }
+        </script>
+        <script>
+            {{ custom_js | safe }}
+        </script>
+
+    {% else %}
+        <!-- Waiting Screen (Not Loaded) -->
+        <div class="waiting-container">
+            <h1 class="waiting-title">Configuration Pending</h1>
+            <p class="waiting-text">
+                The chatbot is waiting for its configuration. Please perform one of the following actions:
+            </p>
+            <ul>
+                <li>Set the <strong>CHATBOT_CONF_CODE</strong> environment variable.</li>
+                <li>Or send a webhook from Nodify to this endpoint:</li>
+            </ul>
+            <span class="code-block">POST /webhook</span>
+            <p class="waiting-text" style="font-size: 0.9em; margin-top: 1rem;">
+                Make sure your payload includes the correct <code>appName</code> and <code>X-Api-Key</code>.
+            </p>
+            
+            <!-- Auto-check indicator -->
+            <div class="status-indicator">
+                <div class="spinner"></div>
+                <span>Waiting for configuration update...</span>
+            </div>
+        </div>
+
+        <!-- Script to poll /meta endpoint -->
+        <script>
+            // Only start polling if we are currently in the "waiting" state
+            if (document.body.classList.contains('waiting-mode')) {
+                const checkInterval = 5000; // Check every 5 seconds
+
+                async function checkConfiguration() {
+                    try {
+                        const response = await fetch('/meta');
+                        if (response.ok) {
+                            const data = await response.json();
+                            // If meta returns a bot_name, it means the workflow is loaded
+                            if (data && data.bot_name) {
+                                console.log("Configuration detected! Reloading page...");
+                                window.location.reload();
+                            }
+                        }
+                    } catch (error) {
+                        console.error("Polling error:", error);
+                    }
+                }
+
+                // Start the polling
+                setInterval(checkConfiguration, checkInterval);
+            }
+        </script>
+    {% endif %}
+
+</body>
+</html>
