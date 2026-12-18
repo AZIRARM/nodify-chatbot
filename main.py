@@ -174,7 +174,10 @@ def chat_ui():
     workflow = nodify_assets.get("workflow") or {}
     llm_config = workflow.get("llm_config") or {}
     ui_texts = _get_ui_texts(workflow)
-    bot_name = ui_texts.get("bot_default_name") or workflow.get("name", DEFAULT_UI_TEXTS["bot_default_name"])
+    
+    # CORRECTION ICI : Priorité au champ "name" du JSON pour le titre de la fenêtre/header
+    bot_name = workflow.get("name") or ui_texts.get("bot_default_name", "Bot")
+    
     return render_template(
         "index.html",
         bot_name=bot_name,
@@ -275,10 +278,13 @@ def nodify_webhook():
 
 @app.route("/widget-config", methods=["GET"])
 def widget_config_endpoint():
-    """Return minimal config for the external widget (mainly avatar)."""
+    """Return minimal config for the external widget."""
+    workflow = nodify_assets.get("workflow") or {}
+    ui_texts = _get_ui_texts(workflow)
+    
     return jsonify({
         "avatar_url": nodify_assets.get("avatar", ""),
-        "bot_name": nodify_assets.get("workflow", {}).get("name", "Bot")
+        "tooltip_text": ui_texts.get("welcome_message", "Chat with Assistant")
     })
 
 def _log_workflow_summary(workflow, context_items):

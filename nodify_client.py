@@ -28,6 +28,7 @@ class NodifyClient:
 
     def get_workflow(self) -> dict | None:
         """Fetches and parses the main workflow JSON."""
+        # CORRECTION ICI : Utiliser CHATBOT_CONF_CODE
         code = os.getenv("CHATBOT_CONF_CODE")
         raw = self.fetch_content(code)
         if raw:

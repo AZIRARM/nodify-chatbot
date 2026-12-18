@@ -59,8 +59,9 @@
             transform: translateY(10px);
             pointer-events: none;
             z-index: 9998;
-            max-width: 200px;
+            max-width: 250px;
             text-align: center;
+            line-height: 1.4;
         }
 
         .chat-widget-btn:hover + .custom-tooltip {
@@ -119,7 +120,7 @@
 
     <div style="padding: 20px; font-family: sans-serif;">
         <h1>Welcome to My Website</h1>
-        <p>This is a sample page. Click the button in the bottom right corner to chat with our AI assistant.</p>
+        <p>This is a sample page. Click the button in the bottom right corner to chat.</p>
     </div>
 
     <!-- CHATBOT WIDGET -->
@@ -128,11 +129,12 @@
         <img id="botAvatarImg" src="" alt="Bot Avatar">
     </div>
     
-    <!-- Custom Tooltip Element -->
+    <!-- Tooltip Element -->
     <div class="custom-tooltip" id="botTooltip">
-        Chat with Assistant
+        Loading...
     </div>
     
+    <!-- Chat Modal -->
     <div class="chat-modal" id="chatModal">
         <iframe src="http://localhost:5000"></iframe>
     </div>
@@ -140,11 +142,15 @@
     <script>
         const BOT_API_URL = "http://localhost:5000";
 
+        // Function to toggle the chat window
         function toggleChat() {
             const modal = document.getElementById('chatModal');
-            modal.classList.toggle('active');
+            if (modal) {
+                modal.classList.toggle('active');
+            }
         }
 
+        // Function to update widget UI (Avatar and Tooltip)
         async function loadWidgetConfig() {
             try {
                 const response = await fetch(`${BOT_API_URL}/widget-config`);
@@ -160,9 +166,11 @@
                         img.style.display = 'block';
                         if (icon) icon.style.display = 'none';
 
-                        // Update Tooltip Text
-                        if (tooltip && data.bot_name) {
-                            tooltip.textContent = `Chat with ${data.bot_name}`;
+                        // Update Tooltip Text with welcome_message or bot_name
+                        if (tooltip) {
+                            // Prioritize tooltip_text if sent by backend, otherwise fallback
+                            const text = data.tooltip_text || data.bot_name || "Chat with Assistant";
+                            tooltip.textContent = text;
                         }
                     }
                 }
@@ -171,7 +179,10 @@
             }
         }
 
+        // Initial load
         document.addEventListener("DOMContentLoaded", loadWidgetConfig);
+        
+        // Polling every 5 seconds to check for updates
         setInterval(loadWidgetConfig, 5000);
     </script>
 
